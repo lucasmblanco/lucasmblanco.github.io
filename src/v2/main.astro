@@ -273,10 +273,10 @@ void main() {
       return prog;
     }
 
-    function createFBO(gl, width, height) {
+    function createFBO(gl, width, height, internalFormat, type) {
       var tex = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, tex);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, width, height, 0, gl.RGBA, gl.FLOAT, null);
+      gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, width, height, 0, gl.RGBA, type, null);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -284,7 +284,21 @@ void main() {
       var fbo = gl.createFramebuffer();
       gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
-      return { fbo: fbo, tex: tex, width: width, height: height };
+      return {
+        fbo: fbo,
+        tex: tex,
+        width: width,
+        height: height,
+        internalFormat: internalFormat,
+        type: type,
+      };
+    }
+
+    function hideLoader() {
+      var loader = document.getElementById('loader');
+      if (!loader) return;
+      delete loader.dataset.waitingForCanvas;
+      loader.classList.add('loader-hidden');
     }
 
     function init() {
@@ -295,12 +309,12 @@ void main() {
       var testGl = document.createElement('canvas').getContext('webgl2');
       if (!testGl) return;
 
-      document.getElementById('fallback-glow').classList.add('fallback-hidden');
-      document.getElementById('fallback-noise').classList.add('fallback-hidden');
-      document.getElementById('loader').classList.add('loader-hidden');
-
       var section = document.getElementById('terminal-section');
       if (!section) return;
+
+      document.getElementById('loader').dataset.waitingForCanvas = 'true';
+      document.getElementById('fallback-glow').classList.add('fallback-hidden');
+      document.getElementById('fallback-noise').classList.add('fallback-hidden');
 
       var captureCanvas = document.createElement('canvas');
       captureCanvas.setAttribute('layoutsubtree', '');
@@ -327,7 +341,8 @@ void main() {
         section.style.cssText = '';
         document.getElementById('fallback-glow').classList.remove('fallback-hidden');
         document.getElementById('fallback-noise').classList.remove('fallback-hidden');
-      }, 1500);
+        hideLoader();
+      }, 500);
 
       captureCanvas.onpaint = function() {
         if (paintHandled) return;
@@ -341,19 +356,42 @@ void main() {
     }
 
     function setupWebGL(captureCanvas, content) {
+      var glCanvas;
+
+      function restore() {
+        if (glCanvas) glCanvas.remove();
+        document.body.appendChild(content);
+        content.style.cssText = '';
+        captureCanvas.remove();
+        document.getElementById('fallback-glow').classList.remove('fallback-hidden');
+        document.getElementById('fallback-noise').classList.remove('fallback-hidden');
+        hideLoader();
+      }
+
       var captureCtx = captureCanvas.getContext('2d');
-      if (!captureCtx || typeof captureCtx.drawElementImage !== 'function') return;
+      if (!captureCtx || typeof captureCtx.drawElementImage !== 'function') {
+        restore();
+        return;
+      }
 
-      if (typeof captureCanvas.captureElementImage !== 'function') return;
+      if (typeof captureCanvas.captureElementImage !== 'function') {
+        restore();
+        return;
+      }
 
-      var glCanvas = document.createElement('canvas');
+      glCanvas = document.createElement('canvas');
       glCanvas.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;z-index:1;pointer-events:none;';
       document.body.appendChild(glCanvas);
 
       var gl = glCanvas.getContext('webgl2', { alpha: false, antialias: false });
-      if (!gl) { glCanvas.remove(); return; }
+      if (!gl) {
+        restore();
+        return;
+      }
 
-      gl.getExtension('EXT_color_buffer_float');
+      var hasFloatColorBuffer = !!gl.getExtension('EXT_color_buffer_float');
+      var bloomFormat = hasFloatColorBuffer ? gl.RGBA16F : gl.RGBA8;
+      var bloomType = hasFloatColorBuffer ? gl.FLOAT : gl.UNSIGNED_BYTE;
 
       var extractProg = createProgram(gl, VERT_SRC, BLOOM_EXTRACT_SRC);
       var blurProg = createProgram(gl, VERT_SRC, BLOOM_BLUR_SRC);
@@ -394,20 +432,40 @@ void main() {
         glCanvas.height = h;
         bw = Math.floor(w / 4);
         bh = Math.floor(h / 4);
-        if (fboA) resizeFBO(gl, fboA, bw, bh);
-        else fboA = createFBO(gl, bw, bh);
-        if (fboB) resizeFBO(gl, fboB, bw, bh);
-        else fboB = createFBO(gl, bw, bh);
+        if (fboA) resizeFBO(gl, fboA, bw, bh, bloomFormat, bloomType);
+        else fboA = createFBO(gl, bw, bh, bloomFormat, bloomType);
+        if (fboB) resizeFBO(gl, fboB, bw, bh, bloomFormat, bloomType);
+        else fboB = createFBO(gl, bw, bh, bloomFormat, bloomType);
       }
 
-      function resizeFBO(gl, fboData, width, height) {
+      function resizeFBO(gl, fboData, width, height, internalFormat, type) {
         gl.bindTexture(gl.TEXTURE_2D, fboData.tex);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, width, height, 0, gl.RGBA, gl.FLOAT, null);
+        gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, width, height, 0, gl.RGBA, type, null);
         fboData.width = width;
         fboData.height = height;
+        fboData.internalFormat = internalFormat;
+        fboData.type = type;
       }
 
       resize();
+      var framebuffersComplete = [fboA, fboB].every(function(fboData) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fboData.fbo);
+        return gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+      });
+      if (!framebuffersComplete && hasFloatColorBuffer) {
+        bloomFormat = gl.RGBA8;
+        bloomType = gl.UNSIGNED_BYTE;
+        resizeFBO(gl, fboA, bw, bh, bloomFormat, bloomType);
+        resizeFBO(gl, fboB, bw, bh, bloomFormat, bloomType);
+        framebuffersComplete = [fboA, fboB].every(function(fboData) {
+          gl.bindFramebuffer(gl.FRAMEBUFFER, fboData.fbo);
+          return gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+        });
+      }
+      if (!framebuffersComplete) {
+        restore();
+        return;
+      }
       window.addEventListener('resize', function () {
         resize();
         gl.viewport(0, 0, w, h);
@@ -441,8 +499,8 @@ void main() {
       console.log('CAPTURE METHOD: captureElementImage + drawElementImage works');
       document.getElementById('fallback-glow').classList.add('fallback-hidden');
       document.getElementById('fallback-noise').classList.add('fallback-hidden');
-      document.getElementById('loader').classList.add('loader-hidden');
 
+      var firstFrameRendered = false;
       function render(time) {
         gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
 
@@ -525,22 +583,15 @@ void main() {
         gl.clear(gl.COLOR_BUFFER_BIT);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
+        if (!firstFrameRendered) {
+          firstFrameRendered = true;
+          hideLoader();
+        }
+
         requestAnimationFrame(render);
       }
 
       requestAnimationFrame(render);
-
-      function restore() {
-        glCanvas.remove();
-        var s = document.getElementById('terminal-section');
-        if (s) {
-          document.body.appendChild(s);
-          s.style.cssText = '';
-        }
-        captureCanvas.remove();
-        document.getElementById('fallback-glow').classList.remove('fallback-hidden');
-        document.getElementById('fallback-noise').classList.remove('fallback-hidden');
-      }
     }
 
     if (document.readyState === 'loading') {

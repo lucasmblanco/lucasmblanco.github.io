@@ -566,19 +566,27 @@ void main() {
       var container = canvas.parentElement;
       canvas.style.width = '100%';
       canvas.style.height = H + 'px';
-      canvas.height = H;
+      canvas.style.imageRendering = 'pixelated';
       var ctx = canvas.getContext('2d');
-      var cols = 8;
+      var state = { ctx: ctx, cols: 0, canvas: canvas };
 
       function resize() {
         var cw = container.clientWidth;
-        cols = Math.max(3, Math.floor((cw - GAP) / (PX + GAP)));
-        canvas.width = cols * (PX + GAP) + GAP;
+        var dpr = window.devicePixelRatio || 1;
+        state.cols = Math.max(3, Math.floor((cw - GAP) / (PX + GAP)));
+        canvas.width = Math.round(cw * dpr);
+        canvas.height = Math.round(H * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       }
 
       resize();
       window.addEventListener('resize', resize);
-      states.push({ ctx: ctx, cols: cols, canvas: canvas });
+      requestAnimationFrame(resize);
+      if ('ResizeObserver' in window) {
+        state.resizeObserver = new ResizeObserver(resize);
+        state.resizeObserver.observe(container);
+      }
+      states.push(state);
     });
 
     function render(now) {
@@ -587,12 +595,12 @@ void main() {
       states.forEach(function (s) {
         var cols = s.cols;
         var scan = Math.floor(elapsed * SPEED) % cols;
-        var w = s.canvas.width;
+        var w = s.canvas.clientWidth;
         var ctx = s.ctx;
 
         ctx.clearRect(0, 0, w, H);
         for (var r = 0; r < ROWS; r++) {
-          var ox = r % 2 === 0 ? 0 : (PX + GAP) / 2;
+          var ox = r % 2 === 0 ? 0 : GAP;
           for (var c = 0; c < cols; c++) {
             var x = GAP + c * (PX + GAP) + ox;
             var y = GAP + r * (PX + GAP);

@@ -317,7 +317,22 @@ void main() {
       captureCanvas.appendChild(section);
       document.body.appendChild(captureCanvas);
 
+      var paintHandled = false;
+      var paintTimeout = window.setTimeout(function() {
+        if (paintHandled) return;
+        paintHandled = true;
+        captureCanvas.onpaint = null;
+        captureCanvas.remove();
+        document.body.appendChild(section);
+        section.style.cssText = '';
+        document.getElementById('fallback-glow').classList.remove('fallback-hidden');
+        document.getElementById('fallback-noise').classList.remove('fallback-hidden');
+      }, 1500);
+
       captureCanvas.onpaint = function() {
+        if (paintHandled) return;
+        paintHandled = true;
+        window.clearTimeout(paintTimeout);
         requestAnimationFrame(function() {
           setupWebGL(captureCanvas, section);
         });

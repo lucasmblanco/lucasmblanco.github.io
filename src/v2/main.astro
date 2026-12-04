@@ -3,6 +3,11 @@ import { Icon } from "astro-icon/components";
 ---
 
 <style is:global>
+  html,
+  body {
+    background-color: #000;
+  }
+
   ::selection {
     background-color: #7b9e12;
     color: #000;
@@ -27,7 +32,7 @@ import { Icon } from "astro-icon/components";
 
 <section
   id="terminal-section"
-  class="fixed inset-0 flex items-center justify-center bg-black"
+  class="fixed inset-0 flex items-center justify-center"
 >
   <div
     id="terminal-content"
